@@ -1,0 +1,28 @@
+# Binaries
+langfuse-analyzer-backend/.env   
+
+# Logs
+ logs
+*.log
+./langfuse-ai-analyzer/npm-debug.log*
+./langfuse-ai-analyzer/yarn-debug.log*
+./langfuse-ai-analyzer/yarn-error.log*
+./langfuse-ai-analyzer/pnpm-debug.log*
+./langfuse-ai-analyzer/lerna-debug.log*
+
+dist
+./langfuse-ai-analyzer/dist-ssr
+./langfuse-ai-analyzer/*.local
+
+# Editor directories and files
+./langfuse-ai-analyzer/.vscode/*
+!.vscode/extensions.json
+./langfuse-ai-analyzer/.idea
+./langfuse-ai-analyzer/.DS_Store
+*.suo
+./langfuse-ai-analyzer/*.ntvs*
+./langfuse-ai-analyzer/*.njsproj
+./langfuse-ai-analyzer/*.sln
+
+langfuse-ai-analyzer/node_modules/*
+*.sw?

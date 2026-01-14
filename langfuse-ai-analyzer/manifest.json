@@ -1,0 +1,40 @@
+{
+  "manifest_version": 3,
+  "name": "AI-Аналитик для Langfuse",
+  "version": "0.2.0",
+  "description": "Внедряет AI-анализ для отладки трейсов на Langfuse с полным циклом обмена данными",
+  "permissions": [
+    "storage",
+    "activeTab",
+    "sidePanel"
+  ],
+  "host_permissions": [
+    "https://cloud.langfuse.com/*",
+    "http://localhost:8080/*"
+  ],
+  "background": {
+    "service_worker": "src/background/index.js",
+    "type": "module"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://cloud.langfuse.com/project/*/traces*",
+        "https://cloud.langfuse.com/project/*/traces/*"
+      ],
+      "js": ["src/content-script/injector.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "side_panel": {
+    "default_path": "sidepanel.html"
+  },
+  "action": {
+    "default_title": "Открыть AI-Аналитик"
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  }
+}
