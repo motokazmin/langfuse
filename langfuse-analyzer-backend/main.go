@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"langfuse-analyzer-backend/ai"
@@ -22,7 +23,7 @@ type AnalyzeRequest struct {
 	TraceID string `json:"traceId"`
 }
 
-var aiClient *ai.OpenAIClient
+var aiClient ai.AIClient
 
 func main() {
 	err := godotenv.Load()
@@ -30,21 +31,80 @@ func main() {
 		log.Println("Внимание: не удалось загрузить .env файл.")
 	}
 
-	openRouterAPIKey := os.Getenv("AI_API_KEY")
-	if openRouterAPIKey == "" {
-		log.Fatal("Переменная окружения AI_API_KEY не установлена.")
+	// ====================================================================
+	// ОПРЕДЕЛЕНИЕ AI ПРОВАЙДЕРА
+	// ====================================================================
+	aiProvider := strings.ToLower(os.Getenv("AI_PROVIDER"))
+	if aiProvider == "" {
+		aiProvider = "openrouter" // По умолчанию OpenRouter
 	}
-	
-	// Читаем модель из переменных окружения (по умолчанию Gemini)
-	aiModel := os.Getenv("AI_MODEL")
-	if aiModel == "" {
-		aiModel = "google/gemini-2.0-flash-exp:free"
-		log.Printf("AI_MODEL не указана, используем по умолчанию: %s", aiModel)
+
+	var provider ai.ProviderType
+	switch aiProvider {
+	case "ollama":
+		provider = ai.ProviderOllama
+		log.Println("🤖 Используется AI провайдер: OLLAMA")
+	case "openrouter":
+		provider = ai.ProviderOpenRouter
+		log.Println("🤖 Используется AI провайдер: OPENROUTER")
+	default:
+		log.Fatalf("❌ Неизвестный AI провайдер: %s. Доступные: openrouter, ollama", aiProvider)
 	}
-	
+
+	// ====================================================================
+	// КОНФИГУРАЦИЯ AI КЛИЕНТА
+	// ====================================================================
+	var apiKey, baseURL, aiModel string
+	var maxTokens int
+
+	if provider == ai.ProviderOllama {
+		// Для Ollama API ключ не нужен
+		baseURL = os.Getenv("OLLAMA_BASE_URL")
+		if baseURL == "" {
+			baseURL = "http://localhost:11434"
+			log.Printf("OLLAMA_BASE_URL не указан, используем по умолчанию: %s", baseURL)
+		}
+
+		aiModel = os.Getenv("OLLAMA_MODEL")
+		if aiModel == "" {
+			aiModel = "llama3.2"
+			log.Printf("OLLAMA_MODEL не указана, используем по умолчанию: %s", aiModel)
+		}
+
+		// Читаем таймаут для Ollama
+		ollamaTimeout := os.Getenv("OLLAMA_TIMEOUT")
+		if ollamaTimeout == "" {
+			ollamaTimeout = "120"
+		}
+		log.Printf("⏱️  Таймаут Ollama: %s секунд", ollamaTimeout)
+
+		log.Printf("📍 Ollama URL: %s", baseURL)
+		log.Printf("🧠 Модель Ollama: %s", aiModel)
+
+	} else {
+		// Для OpenRouter нужен API ключ
+		apiKey = os.Getenv("AI_API_KEY")
+		if apiKey == "" {
+			log.Fatal("❌ Переменная окружения AI_API_KEY не установлена (требуется для OpenRouter).")
+		}
+
+		baseURL = os.Getenv("AI_BASE_URL")
+		if baseURL == "" {
+			baseURL = "https://openrouter.ai/api/v1"
+		}
+
+		aiModel = os.Getenv("AI_MODEL")
+		if aiModel == "" {
+			aiModel = "google/gemini-2.0-flash-exp:free"
+			log.Printf("AI_MODEL не указана, используем по умолчанию: %s", aiModel)
+		}
+
+		log.Printf("🧠 Модель OpenRouter: %s", aiModel)
+	}
+
 	// Читаем max_tokens из переменных окружения (по умолчанию 1000)
 	maxTokensStr := os.Getenv("AI_MAX_TOKENS")
-	maxTokens := 1000
+	maxTokens = 1000
 	if maxTokensStr != "" {
 		if parsed, err := strconv.Atoi(maxTokensStr); err == nil {
 			maxTokens = parsed
@@ -52,31 +112,27 @@ func main() {
 			log.Printf("⚠️ Неверное значение AI_MAX_TOKENS: %s, используем 1000", maxTokensStr)
 		}
 	}
-	log.Printf("Максимум токенов для AI: %d", maxTokens)
+	log.Printf("📊 Максимум токенов для AI: %d", maxTokens)
 
+	// Создаём AI клиента
+	aiClient = ai.NewAIClient(provider, apiKey, baseURL, aiModel, maxTokens)
+	log.Println("✅ AI клиент успешно инициализирован")
+
+	// ====================================================================
+	// НАСТРОЙКА CHROME EXTENSION CORS
+	// ====================================================================
 	chromeExtensionID := os.Getenv("CHROME_EXTENSION_ID")
 	if chromeExtensionID == "" {
-		log.Fatal("Переменная окружения CHROME_EXTENSION_ID не установлена.")
+		log.Fatal("❌ Переменная окружения CHROME_EXTENSION_ID не установлена.")
 	}
-
-	aiClient = ai.NewOpenAIClient(
-		openRouterAPIKey,
-		"https://openrouter.ai/api/v1",
-		aiModel,
-		maxTokens,
-	)
 
 	router := gin.Default()
 
-	// ====================================================================
-	// CORS для Chrome Extension
-	// ====================================================================
 	chromeExtensionOrigin := "chrome-extension://" + chromeExtensionID
-	log.Printf("Разрешаем CORS для: %s", chromeExtensionOrigin)
-	
+	log.Printf("🔐 Разрешаем CORS для: %s", chromeExtensionOrigin)
+
 	config := cors.Config{
 		AllowOriginFunc: func(origin string) bool {
-			// Разрешаем запросы от нашего расширения
 			allowed := origin == chromeExtensionOrigin
 			if allowed {
 				log.Printf("CORS: Разрешен запрос от %s", origin)
@@ -91,13 +147,17 @@ func main() {
 		AllowCredentials: true,
 		MaxAge:           12 * time.Hour,
 	}
-	// ====================================================================
 
 	router.Use(cors.New(config))
 
+	// ====================================================================
+	// РОУТЫ
+	// ====================================================================
 	router.POST("/analyze", handleAnalyzeRequest)
 
-	log.Println("Go-сервис запущен на http://localhost:8080")
+	log.Println("==============================================")
+	log.Println("🚀 Go-сервис запущен на http://localhost:8080")
+	log.Println("==============================================")
 	router.Run(":8080")
 }
 
@@ -108,7 +168,7 @@ func handleAnalyzeRequest(c *gin.Context) {
 	log.Printf("Origin: %s", c.Request.Header.Get("Origin"))
 	log.Printf("Method: %s", c.Request.Method)
 	log.Printf("Content-Type: %s", c.Request.Header.Get("Content-Type"))
-	
+
 	var req AnalyzeRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		log.Printf("❌ Ошибка парсинга JSON: %v", err)
@@ -134,7 +194,7 @@ func handleAnalyzeRequest(c *gin.Context) {
 	analysisResult, err := aiClient.AnalyzeTrace(c.Request.Context(), traceData)
 	if err != nil {
 		log.Printf("❌ Ошибка анализа AI: %v", err)
-		
+
 		// Проверяем если это наша кастомная AIError
 		var aiErr *ai.AIError
 		if errors.As(err, &aiErr) {
@@ -154,6 +214,13 @@ func handleAnalyzeRequest(c *gin.Context) {
 					"code":  "INSUFFICIENT_CREDITS",
 				})
 				return
+			case 503:
+				log.Println("⚠️  AI сервис недоступен")
+				c.JSON(http.StatusServiceUnavailable, gin.H{
+					"error": aiErr.Message,
+					"code":  "SERVICE_UNAVAILABLE",
+				})
+				return
 			default:
 				c.JSON(aiErr.StatusCode, gin.H{
 					"error": aiErr.Message,
@@ -161,21 +228,21 @@ func handleAnalyzeRequest(c *gin.Context) {
 				return
 			}
 		}
-		
+
 		// Проверяем тип ошибки по тексту (fallback для старых ошибок)
 		errorMsg := err.Error()
-		
+
 		// 429 Too Many Requests - rate limit
 		if contains(errorMsg, "429") || contains(errorMsg, "Too Many Requests") || contains(errorMsg, "rate limit") {
 			log.Println("⚠️  Rate limit от AI провайдера, возвращаем 429")
 			c.JSON(http.StatusTooManyRequests, gin.H{
 				"error":      "Слишком много запросов к AI. Попробуйте через несколько секунд.",
 				"code":       "RATE_LIMIT",
-				"retryAfter": 10, // секунд по умолчанию
+				"retryAfter": 10,
 			})
 			return
 		}
-		
+
 		// 402 Payment Required - недостаточно кредитов
 		if contains(errorMsg, "402") || contains(errorMsg, "credits") || contains(errorMsg, "Payment Required") {
 			log.Println("⚠️  Недостаточно кредитов на AI провайдере")
@@ -185,7 +252,7 @@ func handleAnalyzeRequest(c *gin.Context) {
 			})
 			return
 		}
-		
+
 		// Остальные ошибки - 500
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to analyze trace with LLM: " + err.Error()})
 		return
@@ -203,7 +270,7 @@ func handleAnalyzeRequest(c *gin.Context) {
 		log.Println("✅ Ответ распарсен как JSON")
 		c.JSON(http.StatusOK, gin.H{"data": structuredResponse})
 	}
-	
+
 	log.Println("==============================================")
 	log.Println("✅ ЗАПРОС УСПЕШНО ОБРАБОТАН")
 	log.Println("==============================================")
@@ -212,9 +279,8 @@ func handleAnalyzeRequest(c *gin.Context) {
 
 // contains проверяет содержится ли подстрока в строке (case-insensitive)
 func contains(s, substr string) bool {
-	return len(s) >= len(substr) && (s == substr || 
-		len(s) > len(substr) && (
-			s[:len(substr)] == substr || 
+	return len(s) >= len(substr) && (s == substr ||
+		len(s) > len(substr) && (s[:len(substr)] == substr ||
 			s[len(s)-len(substr):] == substr ||
 			containsHelper(s, substr)))
 }
@@ -235,10 +301,10 @@ func getTraceFromLangfuse(traceID string) (map[string]interface{}, error) {
 
 	url := fmt.Sprintf("%s/api/public/traces/%s", host, traceID)
 	log.Printf("   🌐 Запрос к Langfuse API: %s", url)
-	
+
 	// Увеличиваем таймаут до 30 секунд
 	client := &http.Client{Timeout: 30 * time.Second}
-	
+
 	// Retry логика - 3 попытки
 	var lastErr error
 	for attempt := 1; attempt <= 3; attempt++ {
@@ -246,7 +312,7 @@ func getTraceFromLangfuse(traceID string) (map[string]interface{}, error) {
 			log.Printf("   🔄 Попытка %d/3", attempt)
 			time.Sleep(time.Duration(attempt) * time.Second) // Экспоненциальная задержка
 		}
-		
+
 		req, _ := http.NewRequest("GET", url, nil)
 		req.SetBasicAuth(publicKey, secretKey)
 
@@ -273,11 +339,11 @@ func getTraceFromLangfuse(traceID string) (map[string]interface{}, error) {
 			lastErr = err
 			continue
 		}
-		
+
 		log.Printf("   ✅ Данные трейса успешно получены")
 		return data, nil
 	}
-	
+
 	log.Printf("   ❌ Все попытки исчерпаны")
 	return nil, lastErr
 }

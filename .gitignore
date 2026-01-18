@@ -1,6 +1,6 @@
 # Binaries
 langfuse-analyzer-backend/.env   
-
+langfuse-ai-analyzer/.env
 # Logs
  logs
 *.log
