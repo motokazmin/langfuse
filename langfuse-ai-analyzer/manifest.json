@@ -19,11 +19,11 @@
   "content_scripts": [
     {
       "matches": [
-        "https://cloud.langfuse.com/project/*/traces*",
-        "https://cloud.langfuse.com/project/*/traces/*"
+        "https://cloud.langfuse.com/*"
       ],
       "js": ["src/content-script/injector.js"],
-      "run_at": "document_idle"
+      "run_at": "document_start",
+      "all_frames": false
     }
   ],
   "side_panel": {
